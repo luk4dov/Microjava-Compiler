@@ -1,0 +1,377 @@
+package rs.ac.bg.etf.pp1;
+
+import java_cup.runtime.*;
+import org.apache.log4j.*;
+import rs.ac.bg.etf.pp1.ast.*;
+
+parser code {:
+
+    boolean errorDetected = false;
+
+    Logger log = Logger.getLogger(getClass());
+
+    public void report_fatal_error(String message, Object   info) throws java.lang.Exception {
+        done_parsing();
+        report_error(message, info);
+    }
+
+    public void syntax_error(Symbol cur_token) {
+        report_error("\nSintaksna greska", cur_token);
+    }
+
+    public void unrecovered_syntax_error(Symbol cur_token) throws java.lang.Exception {
+        report_fatal_error("Fatalna greska, parsiranje se ne moze nastaviti", cur_token);
+    }
+
+    public void report_error(String message, Object info)
+    {
+        errorDetected = true;
+        StringBuilder msg = new StringBuilder(message);
+        if (info instanceof Symbol)
+            msg.append(" na liniji: ").append(((Symbol)info).left);
+        log.error(msg.toString());
+    }
+:}
+
+init with {: 
+    errorDetected = false;
+:}
+
+scan with {:
+    Symbol s = this.getScanner().next_token();
+    if (s != null && s.value != null) {
+        log.info(s.toString() + " " + s.value.toString());
+    }
+    return s;
+:}
+
+
+terminal PROGRAM;
+terminal READ;
+terminal PRINT;
+terminal NEW;
+terminal VOID;
+terminal CONST;
+terminal ENUM;
+terminal LENGTH;
+
+terminal SWITCH;
+terminal CASE;
+terminal IF;
+terminal ELSE;
+terminal BREAK;
+terminal CONTINUE;
+terminal RETURN;
+terminal FOR;
+
+terminal INC, DEC;
+terminal ASSIGN;
+terminal PLUS, MINUS, MUL, DIV, MOD;
+terminal LPAREN, RPAREN;
+terminal LBRACKET, RBRACKET;
+terminal DOT, COMMA, SEMICOLON, COLON;
+
+terminal QUESTION;
+terminal AND, OR;
+terminal LBRACE, RBRACE;
+terminal EQUAL, NOTEQ, LE, GE, LT, GT;
+
+terminal Integer NUM_CONST, BOOL_CONST;
+terminal String IDENT;
+terminal Character CHAR_CONST;
+
+nonterminal Program, ConstVarEnumDeclList, MethodDeclList;
+nonterminal ConstDeclList, VarDeclList, EnumDeclList;
+nonterminal ConstDecl, VarDecl, EnumDecl;
+nonterminal Type;
+nonterminal ConstInitVal;
+nonterminal SingleEnumDecl, EnumDeclWithValue;
+nonterminal MethodDecl, ReturnType, MethodVarDeclList;
+nonterminal StatementList, FormParsOpt, FormPars;
+nonterminal Statement;
+nonterminal DesignatorStatement, Expr;
+nonterminal CaseList, ForFirstPart, ForSecondPart, ForThirdPart;
+nonterminal Designator;
+nonterminal ElseBranch;
+nonterminal ActPars;
+nonterminal Condition, ConditionTail;
+nonterminal CondTerm, CondTermTail;
+nonterminal CondFact, CondFactTail;
+nonterminal Relop;
+nonterminal TernaryTail;
+nonterminal BaseExpr, TermList, Term, Addop;
+nonterminal FactorList, Mulop, UnaryFactor, Factor;
+nonterminal FuncCallOpt;
+nonterminal DesignatorTail;
+nonterminal Assignop;
+
+
+precedence left ELSE;
+
+
+/* grammar rules section */
+
+Program ::= (Program) PROGRAM IDENT ConstVarEnumDeclList LBRACE MethodDeclList RBRACE;
+
+ConstVarEnumDeclList ::=    (ConstVarEnumDeclList_con) ConstVarEnumDeclList ConstDeclList
+                            |
+                            (ConstVarEnumDeclList_var) ConstVarEnumDeclList VarDeclList 
+                            |
+                            (ConstVarEnumDeclList_enum) ConstVarEnumDeclList EnumDeclList
+                            |
+                            (ConstVarEnumDeclList_e) /* epsilon */
+                            ;
+
+
+ConstDeclList ::= (ConstDeclList) CONST Type ConstDecl SEMICOLON;
+
+Type ::= (Type) IDENT;
+
+ConstDecl ::=           (ConstDecl_single) IDENT Assignop ConstInitVal
+                        |
+                        (ConstDecl_list) ConstDecl COMMA IDENT Assignop ConstInitVal
+                        ;
+ConstInitVal ::=        (ConstInitVal_num) NUM_CONST
+                        |
+                        (ConstInitVal_char) CHAR_CONST
+                        |
+                        (ConstInitVal_bool) BOOL_CONST
+                        ;
+                            
+VarDeclList ::=         (VarDeclList) Type VarDecl SEMICOLON;
+
+VarDecl ::=             (VarDecl_ident) IDENT
+                        |
+                        (VarDecl_list) VarDecl COMMA IDENT
+                        |
+                        (VarDecl_array) IDENT LBRACKET RBRACKET
+                        |
+                        (VarDecl_array_list) VarDecl COMMA IDENT LBRACKET RBRACKET
+                        ;
+
+EnumDeclList ::=        (EnumDeclList) ENUM IDENT LBRACE EnumDecl RBRACE;
+
+EnumDecl ::=            (EnumDecl_list) EnumDecl COMMA SingleEnumDecl
+                        |
+                        (EnumDecl_single) SingleEnumDecl
+                        ;
+
+SingleEnumDecl ::=      (SingleEnumDecl) IDENT EnumDeclWithValue;
+                        
+
+EnumDeclWithValue ::=   (EnumDeclWithValue_assign) Assignop NUM_CONST
+                        |
+                        (EnumDeclWithValue_e) /* epsilon */
+                        ;
+
+MethodDeclList ::=      (MethodDeclList_) MethodDeclList MethodDecl
+                        |
+                        (MethodDeclList_e) /* epsilon */
+                        ;
+
+MethodDecl ::=          (MethodDecl) ReturnType IDENT LPAREN FormParsOpt RPAREN MethodVarDeclList LBRACE StatementList RBRACE;
+
+ReturnType ::=          (ReturnType_void) VOID
+                        |
+                        (ReturnType_type) Type
+                        ;
+
+FormParsOpt ::=         (FormParsOpt_pars) FormPars
+                        |
+                        (FormParsOpt_e) /* epsilon */
+                        ;
+
+FormPars ::=            (FormPars_ident) Type IDENT
+                        |
+                        (FormPars_list) FormPars COMMA Type IDENT
+                        |
+                        (FormPars_array) Type IDENT LBRACKET RBRACKET
+                        |
+                        (FormPars_array_list) FormPars COMMA Type IDENT LBRACKET RBRACKET
+                        ;
+
+MethodVarDeclList ::=   (MethodVarDeclList_var) MethodVarDeclList VarDeclList
+                        |
+                        (MethodVarDeclList_e) /* epsilon */
+                        ;
+
+StatementList ::=       (StatementList_list) StatementList Statement 
+                        |
+                        (StatementList_e) /* epsilon */
+                        ;
+
+
+Statement ::=           (Statement_ds) DesignatorStatement SEMICOLON
+                        |
+                        (Statement_if_else) IF LPAREN Condition RPAREN Statement ElseBranch
+                        |
+                        (Statement_break) BREAK SEMICOLON 
+                        |
+                        (Statement_continue) CONTINUE SEMICOLON
+                        |
+                        (Statement_return_1) RETURN SEMICOLON
+                        |
+                        (Statement_return_2) RETURN Expr SEMICOLON
+                        |
+                        (Statement_read) READ LPAREN Designator RPAREN SEMICOLON
+                        |
+                        (Statement_print_1) PRINT LPAREN Expr RPAREN SEMICOLON
+                        |
+                        (Statement_print_2) PRINT LPAREN Expr COMMA NUM_CONST RPAREN SEMICOLON
+                        |
+                        (Statement_switch) SWITCH LPAREN Expr RPAREN LBRACE CaseList RBRACE 
+                        |
+                        (Statement_for) FOR LPAREN ForFirstPart SEMICOLON ForSecondPart SEMICOLON ForThirdPart RPAREN Statement
+                        |
+                        (Statement_block) LBRACE StatementList RBRACE
+                        ;
+
+ElseBranch ::=          (ElseBranch_else) ELSE Statement
+                        |
+                        (ElseBranch_e) /* epsilon */
+                        ;
+
+ForFirstPart ::=        (ForFirstPart_ds) DesignatorStatement 
+                        |
+                        (ForFirstPart_e) /* epsilon */
+                        ;
+ForSecondPart ::=       (ForSecondPart_cond) Condition  
+                        |
+                        (ForSecondPart_e) /* epsilon */
+                        ;
+ForThirdPart ::=        (ForThirdPart_ds) DesignatorStatement 
+                        |
+                        (ForThirdPart_e) /* epsilon */
+                        ;
+
+CaseList ::=            (CaseList_list) CaseList CASE NUM_CONST COLON StatementList 
+                        |
+                        (CaseList_e) /* epsilon */
+                        ;
+                        
+DesignatorStatement ::= (DesignatorStatement_assign) Designator Assignop Expr
+                        |
+                        (DesignatorStatement_func) Designator LPAREN ActPars RPAREN
+                        |
+                        (DesignatorStatement_inc) Designator INC
+                        |
+                        (DesignatorStatement_dec) Designator DEC
+                        ;
+
+ActPars ::=             (ActPars_single) Expr
+                        |
+                        (ActPars_list) ActPars COMMA Expr
+                        |
+                        (ActPars_e) /* epsilon */
+                        ;
+
+
+Expr ::=                (Expr) Condition TernaryTail
+                        ;
+
+TernaryTail ::=         (TernaryTail_ternary) QUESTION Expr COLON Expr
+                        |
+                        (TernaryTail_e) /* epsilon */
+                        ;
+
+Condition ::=           (Condition) CondTerm ConditionTail
+                        ;
+
+ConditionTail ::=       (ConditionTail_or) OR CondTerm ConditionTail
+                        |
+                        (ConditionTail_e) /* epsilon */
+                        ;
+
+CondTerm ::=            (CondTerm) CondFact CondTermTail
+                        ;
+
+CondTermTail ::=        (CondTermTail_and) AND CondFact CondTermTail
+                        |
+                        (CondTermTail_e) /* epsilon */
+                        ;
+
+CondFact ::=            (CondFact) BaseExpr CondFactTail
+                        ;
+
+CondFactTail ::=        (CondFactTail_relop) Relop BaseExpr
+                        |
+                        (CondFactTail_e) /* epsilon */
+                        ;
+
+Relop ::=               (Relop_eq) EQUAL
+                        |
+                        (Relop_neq) NOTEQ
+                        |
+                        (Relop_le) LE
+                        |
+                        (Relop_ge) GE
+                        |
+                        (Relop_lt) LT
+                        |
+                        (Relop_gt) GT
+                        ;
+
+BaseExpr ::=            (BaseExpr) TermList
+                        ;
+
+TermList ::=            (TermList_single) Term
+                        |
+                        (TermList_list) TermList Addop Term
+                        ;
+                        
+
+Addop ::=               (Addop_plus) PLUS
+                        |
+                        (Addop_minus) MINUS
+                        ;
+
+Term ::=                (Term) FactorList
+                        ;
+
+FactorList ::=          (FactorList_single) UnaryFactor
+                        |
+                        (FactorList_list) FactorList Mulop UnaryFactor
+                        ;
+
+Mulop ::=               (Mulop_mul) MUL
+                        |
+                        (Mulop_div) DIV
+                        |
+                        (Mulop_mod) MOD
+                        ;
+
+UnaryFactor ::=         (UnaryFactor_negative) MINUS Factor
+                        |
+                        (UnaryFactor_positive) Factor
+                        ;
+
+Factor ::=              (Factor_designator) Designator FuncCallOpt
+                        |
+                        (Factor_num) NUM_CONST
+                        |
+                        (Factor_char) CHAR_CONST
+                        |
+                        (Factor_bool) BOOL_CONST
+                        |
+                        (Factor_new_array) NEW Type LBRACKET Expr RBRACKET
+                        |
+                        (Factor_expr) LPAREN Expr RPAREN
+                        ;
+
+FuncCallOpt ::=         (FuncCallOpt_args) LPAREN ActPars RPAREN
+                        |
+                        (FuncCallOpt_e) /* epsilon */
+                        ;
+
+Designator ::=          (Designator) IDENT DesignatorTail;
+
+DesignatorTail ::=      (DesignatorTail_ident) DOT IDENT DesignatorTail
+                        |
+                        (DesignatorTail_length) DOT LENGTH DesignatorTail
+                        |
+                        (DesignatorTail_expr) LBRACKET Expr RBRACKET DesignatorTail
+                        |
+                        (DesignatorTail_e) /* epsilon */
+                        ;
+
+Assignop ::=            (Assignop) ASSIGN;
