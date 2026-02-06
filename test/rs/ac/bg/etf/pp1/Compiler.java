@@ -9,9 +9,12 @@ import java.io.BufferedReader;
 import org.apache.log4j.Logger;
 import org.apache.log4j.xml.DOMConfigurator;
 
-import rs.ac.bg.etf.pp1.ast.Program;
+import rs.ac.bg.etf.pp1.ast.*;
 import rs.ac.bg.etf.pp1.util.Log4JUtils;
 import java_cup.runtime.*;
+import rs.etf.pp1.symboltable.*;
+import rs.etf.pp1.symboltable.concepts.Obj;
+import rs.etf.pp1.symboltable.concepts.Struct;
 
 public class Compiler {
     // static {
@@ -43,8 +46,6 @@ public class Compiler {
             // log.info(prog.toString(""));
             // log.info("============================================");
 
-
-
             if(!parser.errorDetected) {
                 System.out.println("Parsing completed successfully!");
                 // log.info("Parsing completed successfully!");
@@ -52,7 +53,32 @@ public class Compiler {
             } else {
                 System.err.println("Parsing failed!");
                 // log.error("Parsing failed!");
+                // return;
             }
+
+            /* symbol table initialization */
+            Tab.init();
+
+            // add boolean type (it's not predefined in symboltable jar )
+            Struct boolType = new Struct(Struct.Bool);
+            Obj boolObj = Tab.insert(Obj.Type, "bool", boolType);
+            boolObj.setAdr(-1);
+            boolObj.setLevel(-1); // universal level
+
+            /* semantic analysis */
+            SemanticAnalyzer semanticAnalyzer = new SemanticAnalyzer();
+            prog.traverseBottomUp(semanticAnalyzer);
+
+            if(semanticAnalyzer.isErrorDetected()) {
+                System.err.println("Semantic analysis failed due to errors.");
+                // log.error("Semantic analysis failed due to errors.");
+            } else {
+                System.out.println("Semantic analysis completed successfully!");
+                // log.info("Semantic analysis completed successfully!");
+            }
+
+            /* symbol table */
+            Tab.dump();
         }
         finally {
             if (br != null) {

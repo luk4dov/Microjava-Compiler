@@ -83,11 +83,12 @@ terminal Character CHAR_CONST;
 nonterminal Program, ConstVarEnumDeclList, MethodDeclList;
 nonterminal ConstDeclList, VarDeclList, EnumDeclList;
 nonterminal ConstDecl, VarDecl, EnumDecl;
+nonterminal ConstDeclMul, VarDeclMul, EnumDeclMul;
+nonterminal EnumIdent;
 nonterminal Type;
 nonterminal ConstInitVal;
-nonterminal SingleEnumDecl, EnumDeclWithValue;
 nonterminal MethodDecl, ReturnType, MethodVarDeclList;
-nonterminal StatementList, FormParsOpt, FormPars;
+nonterminal StatementList, FormParsOpt, FormParMul, FormPar;
 nonterminal Statement;
 nonterminal DesignatorStatement, Expr;
 nonterminal CaseList, ForFirstPart, ForSecondPart, ForThirdPart;
@@ -104,6 +105,7 @@ nonterminal FactorList, Mulop, UnaryFactor, Factor;
 nonterminal FuncCallOpt;
 nonterminal DesignatorTail;
 nonterminal Assignop;
+nonterminal ProgramName, MethodName;
 
 
 precedence left ELSE;
@@ -111,7 +113,9 @@ precedence left ELSE;
 
 /* grammar rules section */
 
-Program ::= (Program) PROGRAM IDENT ConstVarEnumDeclList LBRACE MethodDeclList RBRACE;
+Program ::= (Program) PROGRAM ProgramName ConstVarEnumDeclList LBRACE MethodDeclList RBRACE;
+
+ProgramName ::= (ProgramName) IDENT;
 
 ConstVarEnumDeclList ::=    (ConstVarEnumDeclList_con) ConstVarEnumDeclList ConstDeclList
                             |
@@ -122,15 +126,17 @@ ConstVarEnumDeclList ::=    (ConstVarEnumDeclList_con) ConstVarEnumDeclList Cons
                             (ConstVarEnumDeclList_e) /* epsilon */
                             ;
 
-
-ConstDeclList ::= (ConstDeclList) CONST Type ConstDecl SEMICOLON;
-
 Type ::= (Type) IDENT;
 
-ConstDecl ::=           (ConstDecl_single) IDENT Assignop ConstInitVal
+ConstDeclList ::=       (ConstDeclList) CONST Type ConstDecl ConstDeclMul SEMICOLON;
+
+ConstDecl ::=           (ConstDecl) IDENT Assignop ConstInitVal;
+
+ConstDeclMul ::=        (ConstDeclMul_comma) COMMA ConstDecl ConstDeclMul
                         |
-                        (ConstDecl_list) ConstDecl COMMA IDENT Assignop ConstInitVal
+                        (ConstDeclMul_e) /* epsilon */
                         ;
+                        
 ConstInitVal ::=        (ConstInitVal_num) NUM_CONST
                         |
                         (ConstInitVal_char) CHAR_CONST
@@ -138,30 +144,34 @@ ConstInitVal ::=        (ConstInitVal_num) NUM_CONST
                         (ConstInitVal_bool) BOOL_CONST
                         ;
                             
-VarDeclList ::=         (VarDeclList) Type VarDecl SEMICOLON;
+VarDeclList ::=         (VarDeclList) Type VarDecl VarDeclMul SEMICOLON;
 
 VarDecl ::=             (VarDecl_ident) IDENT
                         |
-                        (VarDecl_list) VarDecl COMMA IDENT
+                        (VarDecl_arr) IDENT LBRACKET RBRACKET
                         |
-                        (VarDecl_array) IDENT LBRACKET RBRACKET
+                        (VarDecl_error) error:e
+                        {: 
+                            parser.report_error("Greska u deklaraciji globalne promenljive, linija: " + eleft, null); 
+                        :}
+                        ;
+VarDeclMul ::=          (VarDeclMul_comma) COMMA VarDecl VarDeclMul
                         |
-                        (VarDecl_array_list) VarDecl COMMA IDENT LBRACKET RBRACKET
+                        (VarDeclMul_e) /* epsilon */
                         ;
 
-EnumDeclList ::=        (EnumDeclList) ENUM IDENT LBRACE EnumDecl RBRACE;
+EnumDeclList ::=        (EnumDeclList) ENUM EnumIdent LBRACE EnumDecl EnumDeclMul RBRACE;
 
-EnumDecl ::=            (EnumDecl_list) EnumDecl COMMA SingleEnumDecl
+EnumIdent ::=           (EnumIdent) IDENT;
+
+EnumDecl ::=            (EnumDecl_ident) IDENT
                         |
-                        (EnumDecl_single) SingleEnumDecl
+                        (EnumDecl_value) IDENT Assignop NUM_CONST
                         ;
 
-SingleEnumDecl ::=      (SingleEnumDecl) IDENT EnumDeclWithValue;
-                        
-
-EnumDeclWithValue ::=   (EnumDeclWithValue_assign) Assignop NUM_CONST
+EnumDeclMul ::=         (EnumDeclMul_comma) COMMA EnumDecl EnumDeclMul
                         |
-                        (EnumDeclWithValue_e) /* epsilon */
+                        (EnumDeclMul_e) /* epsilon */
                         ;
 
 MethodDeclList ::=      (MethodDeclList_) MethodDeclList MethodDecl
@@ -169,25 +179,33 @@ MethodDeclList ::=      (MethodDeclList_) MethodDeclList MethodDecl
                         (MethodDeclList_e) /* epsilon */
                         ;
 
-MethodDecl ::=          (MethodDecl) ReturnType IDENT LPAREN FormParsOpt RPAREN MethodVarDeclList LBRACE StatementList RBRACE;
+MethodDecl ::=          (MethodDecl) ReturnType MethodName LPAREN FormParsOpt RPAREN MethodVarDeclList LBRACE StatementList RBRACE;
+
+MethodName ::=          (MethodName) IDENT;
 
 ReturnType ::=          (ReturnType_void) VOID
                         |
                         (ReturnType_type) Type
                         ;
 
-FormParsOpt ::=         (FormParsOpt_pars) FormPars
+FormParsOpt ::=         (FormParsOpt_pars) FormPar FormParMul
                         |
                         (FormParsOpt_e) /* epsilon */
                         ;
 
-FormPars ::=            (FormPars_ident) Type IDENT
+FormParMul ::=          (FormParMul_comma) COMMA FormPar FormParMul
                         |
-                        (FormPars_list) FormPars COMMA Type IDENT
+                        (FormParMul_e) /* epsilon */
+                        ;
+
+FormPar ::=             (FormPar_ident) Type IDENT
                         |
-                        (FormPars_array) Type IDENT LBRACKET RBRACKET
+                        (FormPar_arr) Type IDENT LBRACKET RBRACKET
                         |
-                        (FormPars_array_list) FormPars COMMA Type IDENT LBRACKET RBRACKET
+                        (FormPar_error) error:e
+                        {: 
+                            parser.report_error("Greska u formalnim parametrima metode, linija: " + eleft, null); 
+                        :}
                         ;
 
 MethodVarDeclList ::=   (MethodVarDeclList_var) MethodVarDeclList VarDeclList
@@ -204,6 +222,11 @@ StatementList ::=       (StatementList_list) StatementList Statement
 Statement ::=           (Statement_ds) DesignatorStatement SEMICOLON
                         |
                         (Statement_if_else) IF LPAREN Condition RPAREN Statement ElseBranch
+                        |
+                        (Statement_if_error) IF LPAREN error:e 
+                        {:    
+                            parser.report_error("Greska u konstrukciji if iskaza, linija: " + eleft, null); 
+                        :}
                         |
                         (Statement_break) BREAK SEMICOLON 
                         |
@@ -250,6 +273,11 @@ CaseList ::=            (CaseList_list) CaseList CASE NUM_CONST COLON StatementL
                         ;
                         
 DesignatorStatement ::= (DesignatorStatement_assign) Designator Assignop Expr
+                        |
+                        (DesignatorStatement_error) error:e
+                        {:    
+                            parser.report_error("Greska u konstrukciji iskaza dodele, linija: " + eleft, null); 
+                        :}
                         |
                         (DesignatorStatement_func) Designator LPAREN ActPars RPAREN
                         |
