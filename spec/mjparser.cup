@@ -90,23 +90,24 @@ nonterminal ConstInitVal;
 nonterminal MethodDecl, ReturnType, MethodVarDeclList;
 nonterminal StatementList, FormParsOpt, FormParMul, FormPar;
 nonterminal Statement;
-nonterminal DesignatorStatement, Expr;
+nonterminal DesignatorStatement;
 nonterminal CaseList, ForFirstPart, ForSecondPart, ForThirdPart;
-nonterminal Designator;
 nonterminal ElseBranch;
 nonterminal ActPars;
-nonterminal Condition, ConditionTail;
-nonterminal CondTerm, CondTermTail;
-nonterminal CondFact, CondFactTail;
+nonterminal ConditionTail;
+nonterminal CondTermTail;
+nonterminal rs.etf.pp1.symboltable.concepts.Struct CondFactTail;
 nonterminal Relop;
-nonterminal TernaryTail;
-nonterminal BaseExpr, TermList, Term, Addop;
-nonterminal FactorList, Mulop, UnaryFactor, Factor;
+nonterminal Addop;
+nonterminal Mulop, Unary;
 nonterminal FuncCallOpt;
-nonterminal DesignatorTail;
 nonterminal Assignop;
 nonterminal ProgramName, MethodName;
-
+nonterminal rs.etf.pp1.symboltable.concepts.Struct Factor, FactorSub;
+nonterminal rs.etf.pp1.symboltable.concepts.Struct FactorList, Term, TermList, BaseExpr, CondFact, CondTerm, Condition, Expr, TernaryTail;
+nonterminal rs.etf.pp1.symboltable.concepts.Obj Designator;
+nonterminal DesignatorName, DesignatorDotSuffix;
+nonterminal For, Switch;
 
 precedence left ELSE;
 
@@ -223,11 +224,6 @@ Statement ::=           (Statement_ds) DesignatorStatement SEMICOLON
                         |
                         (Statement_if_else) IF LPAREN Condition RPAREN Statement ElseBranch
                         |
-                        (Statement_if_error) IF LPAREN error:e 
-                        {:    
-                            parser.report_error("Greska u konstrukciji if iskaza, linija: " + eleft, null); 
-                        :}
-                        |
                         (Statement_break) BREAK SEMICOLON 
                         |
                         (Statement_continue) CONTINUE SEMICOLON
@@ -242,12 +238,21 @@ Statement ::=           (Statement_ds) DesignatorStatement SEMICOLON
                         |
                         (Statement_print_2) PRINT LPAREN Expr COMMA NUM_CONST RPAREN SEMICOLON
                         |
-                        (Statement_switch) SWITCH LPAREN Expr RPAREN LBRACE CaseList RBRACE 
+                        (Statement_switch) Switch LPAREN Expr RPAREN LBRACE CaseList RBRACE 
                         |
-                        (Statement_for) FOR LPAREN ForFirstPart SEMICOLON ForSecondPart SEMICOLON ForThirdPart RPAREN Statement
+                        (Statement_for) For LPAREN ForFirstPart SEMICOLON ForSecondPart SEMICOLON ForThirdPart RPAREN Statement
                         |
                         (Statement_block) LBRACE StatementList RBRACE
+                        |
+                        (Statement_if_error) IF LPAREN error:e 
+                        {:    
+                            parser.report_error("Greska u konstrukciji if iskaza, linija: " + eleft, null); 
+                        :}
                         ;
+
+For ::=                 (For) FOR;
+
+Switch ::=              (Switch) SWITCH;
 
 ElseBranch ::=          (ElseBranch_else) ELSE Statement
                         |
@@ -274,24 +279,23 @@ CaseList ::=            (CaseList_list) CaseList CASE NUM_CONST COLON StatementL
                         
 DesignatorStatement ::= (DesignatorStatement_assign) Designator Assignop Expr
                         |
-                        (DesignatorStatement_error) error:e
-                        {:    
-                            parser.report_error("Greska u konstrukciji iskaza dodele, linija: " + eleft, null); 
-                        :}
+                        (DesignatorStatement_func_args) Designator LPAREN ActPars RPAREN
                         |
-                        (DesignatorStatement_func) Designator LPAREN ActPars RPAREN
+                        (DesignatorStatement_func_noargs) Designator LPAREN RPAREN
                         |
                         (DesignatorStatement_inc) Designator INC
                         |
                         (DesignatorStatement_dec) Designator DEC
+                        |
+                        (DesignatorStatement_error) error:e
+                        {:    
+                            parser.report_error("Greska u konstrukciji iskaza dodele, linija: " + eleft, null); 
+                        :}
                         ;
 
 ActPars ::=             (ActPars_single) Expr
                         |
-                        (ActPars_list) ActPars COMMA Expr
-                        |
-                        (ActPars_e) /* epsilon */
-                        ;
+                        (ActPars_list) ActPars COMMA Expr;
 
 
 Expr ::=                (Expr) Condition TernaryTail
@@ -356,9 +360,9 @@ Addop ::=               (Addop_plus) PLUS
 Term ::=                (Term) FactorList
                         ;
 
-FactorList ::=          (FactorList_single) UnaryFactor
+FactorList ::=          (FactorList_single) Factor
                         |
-                        (FactorList_list) FactorList Mulop UnaryFactor
+                        (FactorList_list) FactorList Mulop Factor
                         ;
 
 Mulop ::=               (Mulop_mul) MUL
@@ -368,38 +372,47 @@ Mulop ::=               (Mulop_mul) MUL
                         (Mulop_mod) MOD
                         ;
 
-UnaryFactor ::=         (UnaryFactor_negative) MINUS Factor
-                        |
-                        (UnaryFactor_positive) Factor
+Factor ::=              (Factor) Unary FactorSub
                         ;
 
-Factor ::=              (Factor_designator) Designator FuncCallOpt
+Unary ::=               (Unary_negative) MINUS
                         |
-                        (Factor_num) NUM_CONST
-                        |
-                        (Factor_char) CHAR_CONST
-                        |
-                        (Factor_bool) BOOL_CONST
-                        |
-                        (Factor_new_array) NEW Type LBRACKET Expr RBRACKET
-                        |
-                        (Factor_expr) LPAREN Expr RPAREN
+                        (Unary_e) /* epsilon */
                         ;
 
-FuncCallOpt ::=         (FuncCallOpt_args) LPAREN ActPars RPAREN
+FactorSub ::=           (FactorSub_designator) Designator
+                        |
+                        (FactorSub_method) Designator LPAREN FuncCallOpt RPAREN
+                        |
+                        (FactorSub_num) NUM_CONST
+                        |
+                        (FactorSub_char) CHAR_CONST
+                        |
+                        (FactorSub_bool) BOOL_CONST
+                        |
+                        (FactorSub_new_array) NEW Type LBRACKET Expr RBRACKET
+                        |
+                        (FactorSub_expr) LPAREN Expr RPAREN
+                        ;
+
+FuncCallOpt ::=         (FuncCallOpt_args) ActPars
                         |
                         (FuncCallOpt_e) /* epsilon */
                         ;
 
-Designator ::=          (Designator) IDENT DesignatorTail;
+Designator ::=          (Designator_ident) IDENT
+                        |
+                        (Designator_dot) DesignatorName DOT DesignatorDotSuffix
+                        |
+                        (Designator_index) DesignatorName LBRACKET Expr RBRACKET
+                        ;
 
-DesignatorTail ::=      (DesignatorTail_ident) DOT IDENT DesignatorTail
+DesignatorDotSuffix ::= (DesignatorDotSuffix_len) LENGTH
                         |
-                        (DesignatorTail_length) DOT LENGTH DesignatorTail
-                        |
-                        (DesignatorTail_expr) LBRACKET Expr RBRACKET DesignatorTail
-                        |
-                        (DesignatorTail_e) /* epsilon */
+                        (DesignatorDotSuffix_enum) IDENT
+                        ;
+
+DesignatorName ::=      (DesignatorName) IDENT
                         ;
 
 Assignop ::=            (Assignop) ASSIGN;

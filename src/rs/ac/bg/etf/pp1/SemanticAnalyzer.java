@@ -1,6 +1,8 @@
 package rs.ac.bg.etf.pp1;
 
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.ArrayList;
 
 import rs.ac.bg.etf.pp1.ast.*;
 import rs.etf.pp1.symboltable.Tab;
@@ -22,8 +24,14 @@ public class SemanticAnalyzer extends VisitorAdaptor {
     
     private Obj mainMethod = null;
     private Obj currentMethod = null;
-    
-    
+    private boolean returnFound = false;
+
+    private int loopNesting = 0;
+    private int switchNesting = 0;
+    private HashMap<Integer, HashSet<Integer>> caseBranchValues = new HashMap<>();
+    private String currentRelop = null;
+
+    private ArrayList<Struct> methodCallArgs = new ArrayList<>();
 
     public boolean isErrorDetected() {
         return errorDetected;
@@ -50,6 +58,39 @@ public class SemanticAnalyzer extends VisitorAdaptor {
         }
         // log.info(infoMsg.toString());
         System.out.println(infoMsg.toString());
+    }
+
+    /** Returns true if the type is int or an enum (enums are int-compatible in expressions) */
+    private boolean isIntCompatible(Struct type) {
+        return type.equals(Tab.intType) || type.getKind() == Struct.Enum;
+    }
+
+    private String objNodeToString(Obj obj) {
+        String kind = "";
+        switch(obj.getKind()) {
+            case Obj.Con: kind = "Con"; break;
+            case Obj.Var: kind = "Var"; break;
+            case Obj.Type: kind = "Type"; break;
+            case Obj.Meth: kind = "Meth"; break;
+            case Obj.Fld: kind = "Fld"; break;
+            case Obj.Elem: kind = "Elem"; break;
+            case Obj.Prog: kind = "Prog"; break;
+        }
+        return kind + " " + obj.getName() + ": " + structToString(obj.getType()) + ", " + obj.getAdr() + ", " + obj.getLevel();
+    }
+
+    private String structToString(Struct s) {
+        if(s == null) return "null";
+        switch(s.getKind()) {
+            case Struct.None: return "notype";
+            case Struct.Int: return "int";
+            case Struct.Char: return "char";
+            case Struct.Bool: return "bool";
+            case Struct.Enum: return "Enum";
+            case Struct.Array: return "Arr of " + structToString(s.getElemType());
+            case Struct.Class: return "Class";
+            default: return "unknown";
+        }
     }
 
     @Override
@@ -236,6 +277,11 @@ public class SemanticAnalyzer extends VisitorAdaptor {
     public void visit(MethodDecl methodDecl) {
         Tab.chainLocalSymbols(currentMethod);
         Tab.closeScope();
+        if(currentMethod.getType() != Tab.noType && !returnFound) {
+            report_error("Method with non-void return type must have a return statement", methodDecl);
+        }
+            
+        returnFound = false;
         currentMethod = null;
     }
 
@@ -286,5 +332,564 @@ public class SemanticAnalyzer extends VisitorAdaptor {
         } else {
             currentType = typeObj.getType();
         }
+    }
+
+    /* context conditions */
+
+    /* designator */
+    
+    @Override
+    public void visit(Designator_ident d_ident) {
+        Obj identObj = Tab.find(d_ident.getI1());
+        if(identObj == Tab.noObj) {
+            report_error("Designator " + d_ident.getI1() + " is not defined", d_ident);
+            d_ident.obj = Tab.noObj;
+        } else if(identObj.getKind() != Obj.Var && identObj.getKind() != Obj.Con && identObj.getKind() != Obj.Meth) {
+            report_error("Designator " + d_ident.getI1() + " is not a variable, constant or method", d_ident);
+            d_ident.obj = Tab.noObj;
+        } 
+        else {
+            d_ident.obj = identObj;
+            if(identObj.getKind() == Obj.Con) {
+                report_info("Detected use of constant " + d_ident.getI1() + ", " + objNodeToString(identObj), d_ident);
+            } else if(identObj.getKind() == Obj.Var) {
+                if(identObj.getFpPos() > 0) {
+                    report_info("Detected use of formal parameter " + d_ident.getI1() + ", " + objNodeToString(identObj), d_ident);
+                } else if(identObj.getLevel() == 0) {
+                    report_info("Detected use of global variable " + d_ident.getI1() + ", " + objNodeToString(identObj), d_ident);
+                } else {
+                    report_info("Detected use of local variable " + d_ident.getI1() + ", " + objNodeToString(identObj), d_ident);
+                }
+            }
+        }
+    }
+
+    @Override
+    public void visit(Designator_dot d_dot) { // either enum.const or arr.length; both return const int type
+        
+        String designatorName = d_dot.getDesignatorName().getI1();
+        if(d_dot.getDesignatorDotSuffix() instanceof DesignatorDotSuffix_len) {
+            // designator must be array variable
+            Obj arrObj = Tab.find(designatorName);
+            if(arrObj == Tab.noObj) {
+                report_error("Designator " + designatorName + " is not an array variable", d_dot);
+                d_dot.obj = Tab.noObj;
+            } else {
+                d_dot.obj = new Obj(Obj.Fld, designatorName + ".length", Tab.intType);
+            }
+        } else if(d_dot.getDesignatorDotSuffix() instanceof DesignatorDotSuffix_enum) {
+            // designator must be enum type, and suffix must be defined enum value in that enum type
+            Obj enumTypeObj = Tab.find(designatorName);
+            if(enumTypeObj == Tab.noObj) {
+                report_error("Enum type " + designatorName + " is not defined", d_dot);
+                d_dot.obj = Tab.noObj;
+            } else if(enumTypeObj.getKind() != Obj.Type || enumTypeObj.getType().getKind() != Struct.Enum) {
+                report_error(designatorName + " is not an enum type", d_dot);
+                d_dot.obj = Tab.noObj;
+            } else {
+                String enumValueName = ((DesignatorDotSuffix_enum)d_dot.getDesignatorDotSuffix()).getI1();
+                Obj enumValueObj = enumTypeObj.getType().getMembersTable().searchKey(enumValueName);
+                if(enumValueObj == null) {
+                    report_error("Enum value " + ((DesignatorDotSuffix_enum)d_dot.getDesignatorDotSuffix()).getI1() + " is not defined in enum " + designatorName, d_dot);
+                    d_dot.obj = Tab.noObj;
+                } else {
+                    // wrap with enum's Struct type so enum identity is preserved for assignment checks
+                    d_dot.obj = new Obj(Obj.Con, enumValueObj.getName(), enumTypeObj.getType(), enumValueObj.getAdr(), 0);
+                    report_info("Detected access to enum constant " + designatorName + "." + enumValueName + ", " + objNodeToString(d_dot.obj), d_dot);
+                }
+            }
+        } else {
+            report_error("Invalid designator suffix", d_dot);
+            d_dot.obj = Tab.noObj;
+        }
+    }
+
+    @Override
+    public void visit(Designator_index da_index) {
+        String designatorName = da_index.getDesignatorName().getI1();
+        // return the element type of the array if designator is an array and index is of int type, error otherwise
+        Obj arrObj = Tab.find(designatorName);
+        if(arrObj == Tab.noObj) {
+            report_error("Array " + designatorName + " is not defined", da_index);
+            da_index.obj = Tab.noObj;
+        } else if(arrObj.getKind() != Obj.Var || arrObj.getType().getKind() != Struct.Array) {
+            report_error(designatorName + " is not an array variable", da_index);
+            da_index.obj = Tab.noObj;
+        } else if(!isIntCompatible(da_index.getExpr().struct)) {
+            report_error("Array index must be of int type", da_index);
+            da_index.obj = Tab.noObj;
+        } else {
+            da_index.obj = new Obj(Obj.Elem, arrObj.getName() + "[$]", arrObj.getType().getElemType());
+            report_info("Detected access to array element " + arrObj.getName() + "[], " + objNodeToString(da_index.obj), da_index);
+        }
+    }
+
+
+    /* factor */
+
+    @Override
+    public void visit(FactorSub_designator fs_designator) {
+        fs_designator.struct = fs_designator.getDesignator().obj.getType();
+    }
+    @Override
+    public void visit(FactorSub_method fs_method) {
+        if(fs_method.getDesignator().obj.getKind() != Obj.Meth) {
+            report_error("Designator " + fs_method.getDesignator().obj.getName() + " is not a method", fs_method);
+            fs_method.struct = Tab.noType;
+        } else {
+            report_info("Detected call of global function " + fs_method.getDesignator().obj.getName() + ", " + objNodeToString(fs_method.getDesignator().obj), fs_method);
+        }
+
+        fs_method.struct = fs_method.getDesignator().obj.getType();
+        ArrayList<Struct> methodParamTypes = new ArrayList<>();
+
+        if(("chr").equals(fs_method.getDesignator().obj.getName())) {
+            methodParamTypes.add(Tab.intType);
+        } else if(("ord").equals(fs_method.getDesignator().obj.getName())) {
+            methodParamTypes.add(Tab.charType);
+        } else if(("len").equals(fs_method.getDesignator().obj.getName())) {
+            methodParamTypes.add(new Struct(Struct.Array, Tab.noType));
+        } else {
+            for(Obj param : fs_method.getDesignator().obj.getLocalSymbols()) {
+                if(param.getKind() == Obj.Var && param.getLevel() == 1 && param.getFpPos() == 1) {
+                    methodParamTypes.add(param.getType());
+                }
+            }
+        }
+        
+        if(methodParamTypes.size() != methodCallArgs.size()) {
+            System.out.println("Expected " + methodParamTypes.size() + " arguments, but got " + methodCallArgs.size());
+            report_error("Argument count mismatch in method call", fs_method);
+            fs_method.struct = Tab.noType;
+        } else {
+            for(int i = 0; i < methodParamTypes.size(); i++) {
+                // f(int x); x can be int or enum type
+                // f(enum x); x can only be the same enum type
+                // use isIntCompatible to allow enum types to be passed to int parameters, but not vice versa
+                Struct expected = methodParamTypes.get(i);
+                Struct actual = methodCallArgs.get(i);
+                if(expected.getKind() == Struct.Enum) {
+                    if(actual.getKind() != Struct.Enum || !actual.assignableTo(expected)) {
+                        report_error("Type mismatch for argument " + (i+1) + " in method call", fs_method);
+                    }
+                } else if(expected.getKind() == Struct.Int && actual.getKind() == Struct.Enum) {
+                    // allow passing enum value to int parameter
+                    continue;
+                }
+                else if(!actual.assignableTo(expected)) {
+                    report_error("Type mismatch for argument " + (i+1) + " in method call", fs_method);
+                }
+            }
+        }
+        
+        methodCallArgs.clear();
+    }
+    @Override
+    public void visit(FactorSub_char fs_char) {
+        fs_char.struct = Tab.charType;
+    }
+    @Override
+    public void visit(FactorSub_num fs_num) {
+        fs_num.struct = Tab.intType;
+    }
+    @Override
+    public void visit(FactorSub_bool fs_bool) {
+        fs_bool.struct = boolType;
+    }
+    @Override
+    public void visit(FactorSub_new_array fs_new_arr) {
+        if(!fs_new_arr.getExpr().struct.equals(Tab.intType)) {
+            report_error("Array size expression must be of int type", fs_new_arr);
+            fs_new_arr.struct = Tab.noType;
+        } else {
+            fs_new_arr.struct = new Struct(Struct.Array, currentType);
+        }
+    }
+    @Override
+    public void visit(FactorSub_expr fs_expr) {
+        fs_expr.struct = fs_expr.getExpr().struct;
+    }
+    @Override
+    public void visit(Factor factor) {
+        if(factor.getUnary() instanceof Unary_negative) {
+            // check if factor sub is int-compatible (int or enum)
+            if(isIntCompatible(factor.getFactorSub().struct)) {
+                factor.struct = Tab.intType;
+            } else {
+                report_error("Unary minus can only be applied to int type", factor);
+                factor.struct = Tab.noType;
+            }
+        } else {
+            factor.struct = factor.getFactorSub().struct;
+        }
+    }
+
+
+    /* factorList */
+    @Override
+    public void visit(FactorList_single fl_single) {
+        fl_single.struct = fl_single.getFactor().struct;
+    }
+    @Override
+    public void visit(FactorList_list fl_list) {
+        if(isIntCompatible(fl_list.getFactor().struct) && 
+           isIntCompatible(fl_list.getFactorList().struct)) {
+            fl_list.struct = Tab.intType;
+        } else {
+            report_error("Incompatible types in mulop list", fl_list);
+            fl_list.struct = Tab.noType;
+        }
+    }
+
+
+    /* term */
+    @Override
+    public void visit(Term term) {
+        if(term.getFactorList().struct.equals(Tab.noType)) {
+            term.struct = Tab.noType;
+        } else {
+            term.struct = term.getFactorList().struct;
+        }
+    }
+
+
+    /* termList */
+    @Override
+    public void visit(TermList_single tl_single) {
+        tl_single.struct = tl_single.getTerm().struct;  
+    }
+    
+    @Override
+    public void visit(TermList_list tl_list) {
+        // error already occured beneath, no need to report more errors
+        if(tl_list.getTerm().struct.equals(Tab.noType) || tl_list.getTermList().struct.equals(Tab.noType)) {
+            tl_list.struct = Tab.noType;
+        } else if(isIntCompatible(tl_list.getTerm().struct) &&
+                  isIntCompatible(tl_list.getTermList().struct)) {
+            tl_list.struct = Tab.intType;  
+        } else {
+            report_error("Incompatible types in addop list", tl_list);
+            tl_list.struct = Tab.noType;
+        }
+    }
+
+
+    /* baseExpr */
+    @Override
+    public void visit(BaseExpr baseExpr) {
+        baseExpr.struct = baseExpr.getTermList().struct;
+    }
+
+
+    /* condFact */
+    @Override
+    public void visit(CondFact cf) {
+        if(cf.getCondFactTail() instanceof CondFactTail_relop) {
+            Struct left = cf.getBaseExpr().struct;
+            Struct right = cf.getCondFactTail().struct;
+            // if expressions are array, allow only != and == operators
+            if(left.compatibleWith(right)) {
+                if(left.isRefType() || right.isRefType()) {
+                    if(("==").equals(currentRelop) || ("!=").equals(currentRelop)) {
+                        cf.struct = boolType;
+                    } else {
+                        report_error("Only == and != operators are allowed for reference types", cf);
+                        cf.struct = Tab.noType;
+                    }
+                } else {
+                    cf.struct = boolType;
+                }
+            } else {
+                report_error("Incompatible types in condition", cf);
+                cf.struct = Tab.noType;
+            }
+            currentRelop = null;
+        } else {
+            cf.struct = cf.getBaseExpr().struct;
+        }
+    }
+    /* condFactTail */
+    @Override
+    public void visit(CondFactTail_relop cft_relop) {
+        cft_relop.struct = cft_relop.getBaseExpr().struct;
+        if(cft_relop.getRelop() instanceof Relop_eq)
+            currentRelop = "==";
+        else if(cft_relop.getRelop() instanceof Relop_neq)
+            currentRelop = "!=";
+        else if(cft_relop.getRelop() instanceof Relop_gt)
+            currentRelop = ">";
+        else if(cft_relop.getRelop() instanceof Relop_ge)
+            currentRelop = ">=";
+        else if(cft_relop.getRelop() instanceof Relop_lt)
+            currentRelop = "<";
+        else if(cft_relop.getRelop() instanceof Relop_le)
+            currentRelop = "<=";
+    }
+
+    /* condTerm */
+    @Override
+    public void visit(CondTerm ct) {
+        if(ct.getCondTermTail() instanceof CondTermTail_and) {
+            ct.struct = boolType;            
+        } else {
+            ct.struct = ct.getCondFact().struct;
+        }
+    }
+
+
+    /* Condition */
+    @Override
+    public void visit(Condition cond) {
+        if(cond.getConditionTail() instanceof ConditionTail_or) {
+            cond.struct = boolType;            
+        } else {
+            cond.struct = cond.getCondTerm().struct;
+        }
+    }
+
+
+    /* TernaryTail */
+    @Override
+    public void visit(TernaryTail_ternary tt_ternary) {
+        if(!tt_ternary.getExpr().struct.equals(tt_ternary.getExpr1().struct)) {
+            report_error("Expressions in ternary operator must be of the same type", tt_ternary);
+            tt_ternary.struct = Tab.noType;
+        } else {
+            tt_ternary.struct = tt_ternary.getExpr().struct;
+        }
+    }
+
+
+    /* Expr */
+    @Override
+    public void visit(Expr expr) {
+        if(expr.getTernaryTail() instanceof TernaryTail_e) {
+            expr.struct = expr.getCondition().struct;
+        } else {
+            expr.struct = expr.getTernaryTail().struct;
+        }
+    }
+
+
+    /*  Designator statements */
+    @Override
+    public void visit(DesignatorStatement_assign ds_assign) {
+        if(ds_assign.getDesignator().obj.getKind() != Obj.Var &&
+           ds_assign.getDesignator().obj.getKind() != Obj.Elem) {
+            report_error("Left-hand side of assignment must be a variable or array element", ds_assign);
+        } 
+        else if(ds_assign.getDesignator().obj.getType().getKind() == Struct.Enum) {
+            if(ds_assign.getExpr().struct.getKind() != Struct.Enum ||
+               !ds_assign.getExpr().struct.assignableTo(ds_assign.getDesignator().obj.getType())) {
+                report_error("Type mismatch in assignment to enum variable", ds_assign);
+            }
+        }
+        else if(!ds_assign.getExpr().struct.assignableTo(ds_assign.getDesignator().obj.getType())) {
+            report_error("Type mismatch in assignment", ds_assign);
+        }
+    }
+    @Override
+    public void visit(DesignatorStatement_inc ds_inc) {
+        if(ds_inc.getDesignator().obj.getKind() != Obj.Var &&
+           ds_inc.getDesignator().obj.getKind() != Obj.Elem) {
+            report_error("Operand of ++ must be a variable or array element", ds_inc);
+        } else if(!ds_inc.getDesignator().obj.getType().equals(Tab.intType)) {
+            report_error("Operand of ++ must be of int type", ds_inc);
+        }
+    }
+    @Override
+    public void visit(DesignatorStatement_dec ds_dec) {
+        if(ds_dec.getDesignator().obj.getKind() != Obj.Var &&
+           ds_dec.getDesignator().obj.getKind() != Obj.Elem) {
+            report_error("Operand of -- must be a variable or array element", ds_dec);
+        } else if(!ds_dec.getDesignator().obj.getType().equals(Tab.intType)) {
+            report_error("Operand of -- must be of int type", ds_dec);
+        }
+    }
+    @Override
+    public void visit(DesignatorStatement_func_noargs ds_func_noargs) {
+        if(ds_func_noargs.getDesignator().obj.getKind() != Obj.Meth) {
+            report_error("Designator " + ds_func_noargs.getDesignator().obj.getName() + " is not a method", ds_func_noargs);
+        } else {
+            report_info("Detected call of global function " + ds_func_noargs.getDesignator().obj.getName() + ", " + objNodeToString(ds_func_noargs.getDesignator().obj), ds_func_noargs);
+        }
+    }
+    @Override
+    public void visit(DesignatorStatement_func_args ds_func_args) {
+        if(ds_func_args.getDesignator().obj.getKind() != Obj.Meth) {
+            report_error("Designator " + ds_func_args.getDesignator().obj.getName() + " is not a method", ds_func_args);
+        } else {
+            report_info("Detected call of global function " + ds_func_args.getDesignator().obj.getName() + ", " + objNodeToString(ds_func_args.getDesignator().obj), ds_func_args);
+        }
+        // check if args are the same type as method parameters
+        // check if called method is len, ord or chr, and based on that create the list of expected parameter
+        ArrayList<Struct> methodParamTypes = new ArrayList<>();
+        if(("chr").equals(ds_func_args.getDesignator().obj.getName())) {
+            methodParamTypes.add(Tab.intType);
+        } else if(("ord").equals(ds_func_args.getDesignator().obj.getName())) {
+            methodParamTypes.add(Tab.charType);
+        } else if(("len").equals(ds_func_args.getDesignator().obj.getName())) {
+            methodParamTypes.add(new Struct(Struct.Array, Tab.noType));
+        } else {
+            for(Obj param : ds_func_args.getDesignator().obj.getLocalSymbols()) {
+                if(param.getKind() == Obj.Var && param.getLevel() == 1 && param.getFpPos() == 1) {
+                    methodParamTypes.add(param.getType());
+                }
+            }
+        }
+        if(methodParamTypes.size() != methodCallArgs.size()) {
+            System.out.println("Expected " + methodParamTypes.size() + " arguments, but got " + methodCallArgs.size());
+            report_error("Argument count mismatch in method call", ds_func_args);
+        } else {
+            for(int i = 0; i < methodParamTypes.size(); i++) {
+                // f(int x); x can be int or enum type
+                // f(enum x); x can only be the same enum type
+                // use isIntCompatible to allow enum types to be passed to int parameters, but not vice versa
+                Struct expected = methodParamTypes.get(i);
+                Struct actual = methodCallArgs.get(i);
+                if(expected.getKind() == Struct.Enum) {
+                    if(actual.getKind() != Struct.Enum || !actual.assignableTo(expected)) {
+                        report_error("Type mismatch for argument " + (i+1) + " in method call", ds_func_args);
+                    }
+                } else if(expected.getKind() == Struct.Int && actual.getKind() == Struct.Enum) {
+                    // allow passing enum value to int parameter
+                    continue;
+                }
+                else if(!actual.assignableTo(expected)) {
+                    report_error("Type mismatch for argument " + (i+1) + " in method call", ds_func_args);
+                }
+            }
+        }
+
+        methodCallArgs.clear();
+    }
+
+
+    /* Statements */
+
+    @Override
+    public void visit(Statement_read st_r) {
+        if(st_r.getDesignator().obj.getKind() != Obj.Var &&
+           st_r.getDesignator().obj.getKind() != Obj.Elem) {
+            report_error("Operand of read must be a variable or array element", st_r);
+        } else if(!isIntCompatible(st_r.getDesignator().obj.getType()) &&
+                  !st_r.getDesignator().obj.getType().equals(Tab.charType) &&
+                  !st_r.getDesignator().obj.getType().equals(boolType)) {
+            report_error("Operand of read must be of int, char or bool type", st_r);
+        }
+    }
+    @Override
+    public void visit(Statement_print_1 st_p_1) {
+        if(!isIntCompatible(st_p_1.getExpr().struct) &&
+           !st_p_1.getExpr().struct.equals(Tab.charType) &&
+           !st_p_1.getExpr().struct.equals(boolType)) {
+            report_error("Operand of print must be of int, char or bool type", st_p_1);
+        }
+    }
+    @Override
+    public void visit(Statement_print_2 st_p_2) {
+        if(!isIntCompatible(st_p_2.getExpr().struct) &&
+           !st_p_2.getExpr().struct.equals(Tab.charType) &&
+           !st_p_2.getExpr().struct.equals(boolType)) {
+            report_error("Operand of print must be of int, char or bool type", st_p_2);
+        }
+    }
+    @Override
+    public void visit(Statement_return_1 st_r) {
+        if(currentMethod == null) {
+            report_error("Return statement is not inside a method", st_r);
+        } else if(currentMethod.getType() != Tab.noType) {
+            report_error("Return statement without expression in method with non-void return type", st_r);
+        } else {
+            returnFound = true;
+        }
+    }
+    @Override
+    public void visit(Statement_return_2 st_r) {
+        // int can hold enum values, but not vice versa; for other types, types must match exactly
+        if(currentMethod == null) {
+            report_error("Return statement is not inside a method", st_r);
+        } else if(currentMethod.getType() == Tab.noType) {
+            report_error("Return statement with expression in method with void return type", st_r);
+        } 
+        else if(currentMethod.getType().getKind() == Struct.Int && st_r.getExpr().struct.getKind() == Struct.Enum) {
+            returnFound = true;
+        }
+        else if(!st_r.getExpr().struct.assignableTo(currentMethod.getType())) {
+            report_error("Type mismatch in return statement", st_r);
+        } else {
+            returnFound = true;
+        }
+    }
+    @Override
+    public void visit(Statement_continue st_c) {
+        if(loopNesting == 0) {
+            report_error("Continue statement is not inside a loop", st_c);
+        }
+    }
+    @Override 
+    public void visit(Statement_break st_b) {
+        if(loopNesting == 0 && switchNesting == 0) {
+            report_error("Break statement is not inside a loop or switch statement", st_b);
+        } else {
+            loopNesting--;
+        }
+    }
+
+    @Override
+    public void visit(For f){
+        loopNesting++;
+    }
+    @Override
+    public void visit(Statement_for sf){
+        loopNesting--;
+    }
+    @Override
+    public void visit(ForSecondPart_cond fsp_c) {
+        // condition must be of bool type, report error otherwise
+        if(!fsp_c.getCondition().struct.equals(boolType)) {
+            report_error("Condition in for statement must be of bool type", fsp_c);
+        }
+    }
+
+    @Override
+    public void visit(Statement_if_else st_if_else) {
+        // if condition is not of bool type, report error
+        if(!st_if_else.getCondition().struct.equals(boolType)) {
+            report_error("Condition in if statement must be of bool type", st_if_else);
+        }
+    }
+
+    /* switch */
+    @Override
+    public void visit(Switch s) {
+        caseBranchValues.put(++switchNesting, new HashSet<>());
+    }
+    @Override
+    public void visit(Statement_switch ss) {
+        // Expr must be int-compatible, report error otherwise
+        if(!isIntCompatible(ss.getExpr().struct)) {
+            report_error("Expression in switch statement must be int-compatible", ss);
+        }
+        caseBranchValues.remove(switchNesting--);
+    }
+    @Override
+    public void visit(CaseList_list cs_l) {
+        // each case branch must have unique numeric value
+        int caseValue = cs_l.getN2();
+        if(caseBranchValues.get(switchNesting).contains(caseValue)) {
+            report_error("Duplicate case value " + caseValue + " in switch statement", cs_l);
+        } else {
+            caseBranchValues.get(switchNesting).add(caseValue);
+        }
+    }
+
+    @Override
+    public void visit(ActPars_single ap_s) {
+        methodCallArgs.add(ap_s.getExpr().struct);
+    }
+    @Override
+    public void visit(ActPars_list ap_l) {
+        methodCallArgs.add(ap_l.getExpr().struct);
     }
 }
