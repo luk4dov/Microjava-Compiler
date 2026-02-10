@@ -85,7 +85,6 @@ nonterminal ConstDeclList, VarDeclList, EnumDeclList;
 nonterminal ConstDecl, VarDecl, EnumDecl;
 nonterminal ConstDeclMul, VarDeclMul, EnumDeclMul;
 nonterminal EnumIdent;
-nonterminal Type;
 nonterminal ConstInitVal;
 nonterminal MethodDecl, ReturnType, MethodVarDeclList;
 nonterminal StatementList, FormParsOpt, FormParMul, FormPar;
@@ -96,18 +95,25 @@ nonterminal ElseBranch;
 nonterminal ActPars;
 nonterminal ConditionTail;
 nonterminal CondTermTail;
-nonterminal rs.etf.pp1.symboltable.concepts.Struct CondFactTail;
 nonterminal Relop;
 nonterminal Addop;
 nonterminal Mulop, Unary;
 nonterminal FuncCallOpt;
 nonterminal Assignop;
-nonterminal ProgramName, MethodName;
+nonterminal ProgramName;
+nonterminal rs.etf.pp1.symboltable.concepts.Obj MethodName;
 nonterminal rs.etf.pp1.symboltable.concepts.Struct Factor, FactorSub;
-nonterminal rs.etf.pp1.symboltable.concepts.Struct FactorList, Term, TermList, BaseExpr, CondFact, CondTerm, Condition, Expr, TernaryTail;
+nonterminal rs.etf.pp1.symboltable.concepts.Struct FactorList, Term, TermList, BaseExpr, CondFact, CondTerm, Condition, Expr;
 nonterminal rs.etf.pp1.symboltable.concepts.Obj Designator;
-nonterminal DesignatorName, DesignatorDotSuffix;
+nonterminal DesignatorDotSuffix;
 nonterminal For, Switch;
+nonterminal rs.etf.pp1.symboltable.concepts.Obj DesignatorName, DesignatorArrayName;
+nonterminal rs.etf.pp1.symboltable.concepts.Struct Type;
+nonterminal If, Else;
+nonterminal Case, CaseStatementList;
+
+
+nonterminal rs.etf.pp1.symboltable.concepts.Struct TernaryCondition;
 
 precedence left ELSE;
 
@@ -222,7 +228,7 @@ StatementList ::=       (StatementList_list) StatementList Statement
 
 Statement ::=           (Statement_ds) DesignatorStatement SEMICOLON
                         |
-                        (Statement_if_else) IF LPAREN Condition RPAREN Statement ElseBranch
+                        (Statement_if_else) If LPAREN Condition RPAREN Statement ElseBranch
                         |
                         (Statement_break) BREAK SEMICOLON 
                         |
@@ -244,7 +250,7 @@ Statement ::=           (Statement_ds) DesignatorStatement SEMICOLON
                         |
                         (Statement_block) LBRACE StatementList RBRACE
                         |
-                        (Statement_if_error) IF LPAREN error:e 
+                        (Statement_if_error) If LPAREN error:e 
                         {:    
                             parser.report_error("Greska u konstrukciji if iskaza, linija: " + eleft, null); 
                         :}
@@ -254,16 +260,19 @@ For ::=                 (For) FOR;
 
 Switch ::=              (Switch) SWITCH;
 
-ElseBranch ::=          (ElseBranch_else) ELSE Statement
+ElseBranch ::=          (ElseBranch_else) Else Statement
                         |
                         (ElseBranch_e) /* epsilon */
                         ;
 
-ForFirstPart ::=        (ForFirstPart_ds) DesignatorStatement 
+If ::=                  (If) IF;
+Else ::=                (Else) ELSE;
+
+ForFirstPart ::=        (ForFirstPart_ds) DesignatorStatement
                         |
                         (ForFirstPart_e) /* epsilon */
                         ;
-ForSecondPart ::=       (ForSecondPart_cond) Condition  
+ForSecondPart ::=       (ForSecondPart_cond) Condition
                         |
                         (ForSecondPart_e) /* epsilon */
                         ;
@@ -272,9 +281,15 @@ ForThirdPart ::=        (ForThirdPart_ds) DesignatorStatement
                         (ForThirdPart_e) /* epsilon */
                         ;
 
-CaseList ::=            (CaseList_list) CaseList CASE NUM_CONST COLON StatementList 
+CaseList ::=            (CaseList_list) CaseList Case CaseStatementList
                         |
                         (CaseList_e) /* epsilon */
+                        ;
+
+Case ::=                (Case) CASE NUM_CONST COLON
+                        ;
+
+CaseStatementList ::=   (CaseStatementList) StatementList
                         ;
                         
 DesignatorStatement ::= (DesignatorStatement_assign) Designator Assignop Expr
@@ -295,16 +310,18 @@ DesignatorStatement ::= (DesignatorStatement_assign) Designator Assignop Expr
 
 ActPars ::=             (ActPars_single) Expr
                         |
-                        (ActPars_list) ActPars COMMA Expr;
-
-
-Expr ::=                (Expr) Condition TernaryTail
+                        (ActPars_list) ActPars COMMA Expr
                         ;
 
-TernaryTail ::=         (TernaryTail_ternary) QUESTION Expr COLON Expr
+
+Expr ::=                (Expr_cond) TernaryCondition
                         |
-                        (TernaryTail_e) /* epsilon */
+                        (Expr_base) BaseExpr
                         ;
+
+TernaryCondition ::=    (TernaryCondition) Condition QUESTION Expr COLON Expr
+                        ;
+
 
 Condition ::=           (Condition) CondTerm ConditionTail
                         ;
@@ -322,12 +339,9 @@ CondTermTail ::=        (CondTermTail_and) AND CondFact CondTermTail
                         (CondTermTail_e) /* epsilon */
                         ;
 
-CondFact ::=            (CondFact) BaseExpr CondFactTail
-                        ;
-
-CondFactTail ::=        (CondFactTail_relop) Relop BaseExpr
+CondFact ::=            (CondFact_expr) BaseExpr
                         |
-                        (CondFactTail_e) /* epsilon */
+                        (CondFact_relop) BaseExpr Relop BaseExpr
                         ;
 
 Relop ::=               (Relop_eq) EQUAL
@@ -404,7 +418,7 @@ Designator ::=          (Designator_ident) IDENT
                         |
                         (Designator_dot) DesignatorName DOT DesignatorDotSuffix
                         |
-                        (Designator_index) DesignatorName LBRACKET Expr RBRACKET
+                        (Designator_index) DesignatorArrayName LBRACKET Expr RBRACKET
                         ;
 
 DesignatorDotSuffix ::= (DesignatorDotSuffix_len) LENGTH
@@ -414,5 +428,8 @@ DesignatorDotSuffix ::= (DesignatorDotSuffix_len) LENGTH
 
 DesignatorName ::=      (DesignatorName) IDENT
                         ;
+
+DesignatorArrayName ::= (DesignatorArrayName) IDENT
+                        ;                        
 
 Assignop ::=            (Assignop) ASSIGN;

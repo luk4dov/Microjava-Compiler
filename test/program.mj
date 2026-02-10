@@ -1,87 +1,32 @@
 program test302
 
-const int pi = 3, g = 11;
-
-char x, y[];
-
-const bool t = true, f = false;
-
-enum Index { zero, one, two, three, four, five }
-enum Color { red, green, blue }
-
 {
-	int foo() int a; {
-		return a - 42;
-	}
-	
-	int f1(int x) { return x; }
-	
-	int f2(int x, bool b) int a; { return f1(x) + 1 + a; }
-
-	int f3() {
-		f2(1, t);
-		return 1;
-	}
-
-	int f_enum(Color c) {
-		return 3;
-	}
-
-	int f_int(int x) {
-		return 3;
-	}
-
-	Color f_color(int x) {
-		return Color.red;
-	}
-
-	int fi_color(Color c) {
-		return c;
-	}
-
-	void Main() int a, b[]; int x[], y; char eol; Index i, j; Color ii, jj; {	
-		print(-Index.four + b[0] - Index.zero * 3 * x[Index.one] / foo() + g);
-		a = 3 + b[3] * x[2] - Index.two;
-
-		a = fi_color(Color.green) - fi_color(Color.blue) + f_color(Color.red) - f_color(2);
+	void main() int i, j, pr, cond; {
 		
-		x = new int[7];
+		for(j = 0; j < 10; j++) { 
+			switch (j%3) {
+				case 0: {
+					print(0);
+					break;
+				}
+				case 1: { 
+					print(1);
+					continue;
+				}
+				case 2: {
+					print(2);
+					break;
+				}
+			}
+			print(' ');
+			if(j == 9) {
+				break;
+			}
+		}
 
-		j = Index.two;
-
-		print(x[j]);
-
-		i = Index.two;
-
-		jj = Color.red;
-
-		ii = jj;
-
-		if(true && false || t && f || a-3 > b[3]/2)
-			print(f1(pi));
-		else
-			print(f2(pi, f));
-
-		if(b != x) b[i]++;
-		if(b == x) b[i]++;
-		// if(b > x) b[i]++; error
-		if(b == x && i == Index.two || g - 2 >= x[3] * 3) 
-			print(t);
-		else 
-			print(f);
-
-		a = f_enum(ii);
-
-		a = f_enum(Color.green);
-
-		// a = f_enum(Index.one); error
-
-	 	// a = f_enum(3); error 
-
-		a = f_int(3);
-
-		a = f_int(Color.blue);
-
-		a = f_int(Index.three);
+		print('_');
+		print('e');
+		print('n');
+		print('d');
 	}
 }

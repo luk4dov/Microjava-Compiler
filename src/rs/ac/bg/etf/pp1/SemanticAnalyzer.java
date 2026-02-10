@@ -18,6 +18,8 @@ public class SemanticAnalyzer extends VisitorAdaptor {
     private int constant = 0;
     private Struct constantType = null;
 
+    int nVars = 0;
+
     private Struct currentEnum = null;
     private int currentEnumValue = 0;
     private HashMap<Integer, Boolean> enumValues = new HashMap<>();
@@ -26,12 +28,14 @@ public class SemanticAnalyzer extends VisitorAdaptor {
     private Obj currentMethod = null;
     private boolean returnFound = false;
 
+    private int currentNesting = 0;
     private int loopNesting = 0;
     private int switchNesting = 0;
     private HashMap<Integer, HashSet<Integer>> caseBranchValues = new HashMap<>();
-    private String currentRelop = null;
 
     private ArrayList<Struct> methodCallArgs = new ArrayList<>();
+
+    private boolean breakAppearedInCurrentNest = false;
 
     public boolean isErrorDetected() {
         return errorDetected;
@@ -101,6 +105,8 @@ public class SemanticAnalyzer extends VisitorAdaptor {
 
     @Override
     public void visit(Program program) {
+        nVars = Tab.currentScope().getnVars();
+
         Tab.chainLocalSymbols(programNameNode);
         Tab.closeScope();
         programNameNode = null;
@@ -170,8 +176,7 @@ public class SemanticAnalyzer extends VisitorAdaptor {
             varObj = Tab.currentScope().findSymbol(varDecl_arr.getI1());
         
         if(varObj == null || varObj == Tab.noObj) {
-            Struct type = new Struct(Struct.Array, currentType);
-            varObj = Tab.insert(Obj.Var, varDecl_arr.getI1(), type);
+            varObj = Tab.insert(Obj.Var, varDecl_arr.getI1(), new Struct(Struct.Array, currentType));
         } else {
             report_error("Variable " + varDecl_arr.getI1() + " is already defined", varDecl_arr);
         }
@@ -260,7 +265,7 @@ public class SemanticAnalyzer extends VisitorAdaptor {
         if(Tab.find(methodName.getI1()) != Tab.noObj) {
             report_error("Method " + methodName.getI1() + " is already defined", methodName);
         } else {
-            currentMethod = Tab.insert(Obj.Meth, methodName.getI1(), currentType);
+            methodName.obj = currentMethod = Tab.insert(Obj.Meth, methodName.getI1(), currentType);
             Tab.openScope();
             
             if(methodName.getI1().equalsIgnoreCase("main")) {
@@ -325,19 +330,39 @@ public class SemanticAnalyzer extends VisitorAdaptor {
         Obj typeObj = Tab.find(type.getI1());
         if(typeObj == Tab.noObj) {
             report_error("Type " + type.getI1() + " is not defined", type);
-            currentType = Tab.noType;
+            type.struct = currentType = Tab.noType;
         } else if(typeObj.getKind() != Obj.Type) {
             report_error(type.getI1() + " is not a type", type);
-            currentType = Tab.noType;
+            type.struct = currentType = Tab.noType;
         } else {
-            currentType = typeObj.getType();
+            type.struct = currentType = typeObj.getType();
         }
     }
 
     /* context conditions */
 
     /* designator */
-    
+    @Override
+    public void visit(DesignatorName d_n) {
+
+    }
+
+    @Override
+    public void visit(DesignatorArrayName d_an) {
+        // create new obj for the array
+        Obj arrObj = Tab.find(d_an.getI1());
+        if(arrObj == Tab.noObj) {
+            report_error("Arr " + d_an.getI1() + " is not defined", d_an);
+            d_an.obj = Tab.noObj;
+        } else if(arrObj.getKind() != Obj.Var || arrObj.getType().getKind() != Struct.Array) {
+            report_error(d_an.getI1() + " is not an array variable", d_an);
+            d_an.obj = Tab.noObj;
+        } else {
+            d_an.obj = arrObj;
+        }
+    }
+
+
     @Override
     public void visit(Designator_ident d_ident) {
         Obj identObj = Tab.find(d_ident.getI1());
@@ -406,7 +431,7 @@ public class SemanticAnalyzer extends VisitorAdaptor {
 
     @Override
     public void visit(Designator_index da_index) {
-        String designatorName = da_index.getDesignatorName().getI1();
+        String designatorName = da_index.getDesignatorArrayName().getI1();
         // return the element type of the array if designator is an array and index is of int type, error otherwise
         Obj arrObj = Tab.find(designatorName);
         if(arrObj == Tab.noObj) {
@@ -458,7 +483,7 @@ public class SemanticAnalyzer extends VisitorAdaptor {
         }
         
         if(methodParamTypes.size() != methodCallArgs.size()) {
-            System.out.println("Expected " + methodParamTypes.size() + " arguments, but got " + methodCallArgs.size());
+            // System.out.println("Expected " + methodParamTypes.size() + " arguments, but got " + methodCallArgs.size());
             report_error("Argument count mismatch in method call", fs_method);
             fs_method.struct = Tab.noType;
         } else {
@@ -581,49 +606,30 @@ public class SemanticAnalyzer extends VisitorAdaptor {
     }
 
 
-    /* condFact */
+    // /* condFact */
     @Override
-    public void visit(CondFact cf) {
-        if(cf.getCondFactTail() instanceof CondFactTail_relop) {
-            Struct left = cf.getBaseExpr().struct;
-            Struct right = cf.getCondFactTail().struct;
-            // if expressions are array, allow only != and == operators
-            if(left.compatibleWith(right)) {
-                if(left.isRefType() || right.isRefType()) {
-                    if(("==").equals(currentRelop) || ("!=").equals(currentRelop)) {
-                        cf.struct = boolType;
-                    } else {
-                        report_error("Only == and != operators are allowed for reference types", cf);
-                        cf.struct = Tab.noType;
-                    }
+    public void visit(CondFact_expr cf_e) {
+        cf_e.struct = cf_e.getBaseExpr().struct;
+    }
+    @Override
+    public void visit(CondFact_relop cf_r) {
+        Struct left = cf_r.getBaseExpr().struct;
+        Struct right = cf_r.getBaseExpr1().struct;
+        if(left.compatibleWith(right)) {
+            if(left.isRefType() || right.isRefType()) {
+                if(cf_r.getRelop() instanceof Relop_eq || cf_r.getRelop() instanceof Relop_neq) {
+                    cf_r.struct = boolType;
                 } else {
-                    cf.struct = boolType;
+                    report_error("Only == and != operators are allowed for reference types", cf_r);
+                    cf_r.struct = Tab.noType;
                 }
             } else {
-                report_error("Incompatible types in condition", cf);
-                cf.struct = Tab.noType;
+                cf_r.struct = boolType;
             }
-            currentRelop = null;
         } else {
-            cf.struct = cf.getBaseExpr().struct;
+            report_error("Incompatible types in condition", cf_r);
+            cf_r.struct = Tab.noType;
         }
-    }
-    /* condFactTail */
-    @Override
-    public void visit(CondFactTail_relop cft_relop) {
-        cft_relop.struct = cft_relop.getBaseExpr().struct;
-        if(cft_relop.getRelop() instanceof Relop_eq)
-            currentRelop = "==";
-        else if(cft_relop.getRelop() instanceof Relop_neq)
-            currentRelop = "!=";
-        else if(cft_relop.getRelop() instanceof Relop_gt)
-            currentRelop = ">";
-        else if(cft_relop.getRelop() instanceof Relop_ge)
-            currentRelop = ">=";
-        else if(cft_relop.getRelop() instanceof Relop_lt)
-            currentRelop = "<";
-        else if(cft_relop.getRelop() instanceof Relop_le)
-            currentRelop = "<=";
     }
 
     /* condTerm */
@@ -648,25 +654,31 @@ public class SemanticAnalyzer extends VisitorAdaptor {
     }
 
 
-    /* TernaryTail */
+    /* Expr */
     @Override
-    public void visit(TernaryTail_ternary tt_ternary) {
-        if(!tt_ternary.getExpr().struct.equals(tt_ternary.getExpr1().struct)) {
-            report_error("Expressions in ternary operator must be of the same type", tt_ternary);
-            tt_ternary.struct = Tab.noType;
-        } else {
-            tt_ternary.struct = tt_ternary.getExpr().struct;
-        }
+    public void visit(Expr_base expr_base) {
+        expr_base.struct = expr_base.getBaseExpr().struct;
+    }
+    @Override
+    public void visit(Expr_cond expr_cond) {
+        expr_cond.struct = expr_cond.getTernaryCondition().struct;
     }
 
 
-    /* Expr */
+    /* Ternary */
     @Override
-    public void visit(Expr expr) {
-        if(expr.getTernaryTail() instanceof TernaryTail_e) {
-            expr.struct = expr.getCondition().struct;
+    public void visit(TernaryCondition ternaryCondition) {
+        Struct left = ternaryCondition.getExpr().struct;
+        Struct right = ternaryCondition.getExpr1().struct;
+        if(ternaryCondition.getCondition().struct == null || 
+          !ternaryCondition.getCondition().struct.equals(boolType)) {
+            report_error("Condition in ternary operator must be of bool type", ternaryCondition);
+        }
+        if(!left.equals(right)) {
+            report_error("Incompatible types in ternary operator", ternaryCondition);
+            ternaryCondition.struct = Tab.noType;
         } else {
-            expr.struct = expr.getTernaryTail().struct;
+            ternaryCondition.struct = left;
         }
     }
 
@@ -738,7 +750,7 @@ public class SemanticAnalyzer extends VisitorAdaptor {
             }
         }
         if(methodParamTypes.size() != methodCallArgs.size()) {
-            System.out.println("Expected " + methodParamTypes.size() + " arguments, but got " + methodCallArgs.size());
+            // System.out.println("Expected " + methodParamTypes.size() + " arguments, but got " + methodCallArgs.size());
             report_error("Argument count mismatch in method call", ds_func_args);
         } else {
             for(int i = 0; i < methodParamTypes.size(); i++) {
@@ -821,6 +833,9 @@ public class SemanticAnalyzer extends VisitorAdaptor {
             returnFound = true;
         }
     }
+
+    
+
     @Override
     public void visit(Statement_continue st_c) {
         if(loopNesting == 0) {
@@ -829,21 +844,33 @@ public class SemanticAnalyzer extends VisitorAdaptor {
     }
     @Override 
     public void visit(Statement_break st_b) {
-        if(loopNesting == 0 && switchNesting == 0) {
+        // System.out.println("CURRENT NESTING: " + currentNesting);
+        if(currentNesting == 0) {
             report_error("Break statement is not inside a loop or switch statement", st_b);
         } else {
-            loopNesting--;
+            currentNesting--;
+            breakAppearedInCurrentNest = true;
+            // System.out.println("CURRENT NESTING: (break)" + (currentNesting + 1) + "->" + currentNesting);
         }
     }
 
     @Override
     public void visit(For f){
+        currentNesting++;
         loopNesting++;
+        // System.out.println("CURRENT NESTING (for): " + currentNesting);
     }
+
     @Override
     public void visit(Statement_for sf){
-        loopNesting--;
+        if(!breakAppearedInCurrentNest) {
+            currentNesting--;
+            loopNesting--;
+        }
+        breakAppearedInCurrentNest = false;
+        // System.out.println("CURRENT NESTING: (st_f)" + currentNesting);
     }
+
     @Override
     public void visit(ForSecondPart_cond fsp_c) {
         // condition must be of bool type, report error otherwise
@@ -864,6 +891,7 @@ public class SemanticAnalyzer extends VisitorAdaptor {
     @Override
     public void visit(Switch s) {
         caseBranchValues.put(++switchNesting, new HashSet<>());
+        // System.out.println("CURRENT NESTING (switch): " + currentNesting);
     }
     @Override
     public void visit(Statement_switch ss) {
@@ -873,15 +901,26 @@ public class SemanticAnalyzer extends VisitorAdaptor {
         }
         caseBranchValues.remove(switchNesting--);
     }
+
     @Override
-    public void visit(CaseList_list cs_l) {
+    public void visit(Case case1) {
+        currentNesting++;
+        // System.out.println("CURRENT NESTING (case): " + currentNesting);
         // each case branch must have unique numeric value
-        int caseValue = cs_l.getN2();
+        int caseValue = case1.getN1();
         if(caseBranchValues.get(switchNesting).contains(caseValue)) {
-            report_error("Duplicate case value " + caseValue + " in switch statement", cs_l);
+            report_error("Duplicate case value " + caseValue + " in switch statement", case1);
         } else {
             caseBranchValues.get(switchNesting).add(caseValue);
         }
+    }
+
+    @Override
+    public void visit(CaseStatementList csl) {
+        if(!breakAppearedInCurrentNest) {
+            currentNesting--;
+        }
+        breakAppearedInCurrentNest = false;
     }
 
     @Override
