@@ -111,6 +111,7 @@ nonterminal rs.etf.pp1.symboltable.concepts.Obj DesignatorName, DesignatorArrayN
 nonterminal rs.etf.pp1.symboltable.concepts.Struct Type;
 nonterminal If, Else;
 nonterminal Case, CaseStatementList;
+nonterminal Question, TernaryColon;
 
 
 nonterminal rs.etf.pp1.symboltable.concepts.Struct TernaryCondition;
@@ -319,9 +320,14 @@ Expr ::=                (Expr_cond) TernaryCondition
                         (Expr_base) BaseExpr
                         ;
 
-TernaryCondition ::=    (TernaryCondition) Condition QUESTION Expr COLON Expr
+TernaryCondition ::=    (TernaryCondition) Condition Question Expr TernaryColon Expr
                         ;
 
+Question ::=            (Question) QUESTION
+                        ;
+
+TernaryColon ::=        (TernaryColon) COLON
+                        ; 
 
 Condition ::=           (Condition) CondTerm ConditionTail
                         ;

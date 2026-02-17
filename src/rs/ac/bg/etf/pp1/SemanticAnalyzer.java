@@ -344,7 +344,11 @@ public class SemanticAnalyzer extends VisitorAdaptor {
     /* designator */
     @Override
     public void visit(DesignatorName d_n) {
-
+        Obj obj = Tab.find(d_n.getI1());
+        if(obj == Tab.noObj) {
+            report_error("Designator " + d_n.getI1() + " is not defined", d_n);
+        }
+        d_n.obj = obj;
     }
 
     @Override
