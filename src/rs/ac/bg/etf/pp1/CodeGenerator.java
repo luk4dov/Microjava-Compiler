@@ -101,7 +101,6 @@ public class CodeGenerator extends VisitorAdaptor {
             Code.put(Code.sub);
         }
     }
-
     /* mulop */
     @Override
     public void visit(FactorList_list fl_l) {
@@ -251,6 +250,7 @@ public class CodeGenerator extends VisitorAdaptor {
         return Code.eq;
     }
 
+    
     private int condNestingLevel = 0;
     private boolean insideCondition = false;
     private HashMap<Integer, Stack<Integer>> skipCondFactMap = new HashMap<>();
@@ -277,7 +277,6 @@ public class CodeGenerator extends VisitorAdaptor {
     public void visit(CondFact_expr cf_expr) {
         ensureCondStacks();
         // if ( expr ) => if expr == 0 jump to else branch
-        // expr value is already on stack
         Code.loadConst(0);
         Code.putFalseJump(Code.ne, 0);
         skipCondFactMap.get(condNestingLevel).push(Code.pc - 2);
@@ -286,23 +285,19 @@ public class CodeGenerator extends VisitorAdaptor {
     public void visit(CondFact_relop cf_relop) {
         ensureCondStacks();
         // if ( expr relop expr ) => if !(expr relop expr) jump to else branch
-        // both expression already on stack
         Code.putFalseJump(relop(cf_relop.getRelop()), 0);
         skipCondFactMap.get(condNestingLevel).push(Code.pc - 2);
     }
 
     @Override
     public void visit(CondTerm ct) {
-        // if we ended up here, it means that all previous CondFacts in the same CondTerm were true
+        // if we ended up here, it means that all previous CondFacts in the same CondTerm were true, 
         // so we can skip the rest of the Condition and jump to then branch
         
         Code.putJump(0);
         takeCondFactMap.get(condNestingLevel).push(Code.pc - 2);
         
-        // this is also dest address if some of previous CondFacts were false
-        // if we had something like this: 
-        //      if (a && b || c && d)
-        //      and a is false, we have to jump to the part after ||
+        // this is also dest address if some of previous CondFact was false
         // this is permanent order because pc will be incremented after putJump(0),
         // and then fixup will set correct address, on instruction right after putJump
         while(!skipCondFactMap.get(condNestingLevel).isEmpty()) {
@@ -315,11 +310,11 @@ public class CodeGenerator extends VisitorAdaptor {
         // reset flag so next Condition (e.g. nested ternary) creates new stacks
         insideCondition = false;
         // if we ended up here, it means that all previous CondTerms in the same Condition were false, 
-        // so we have to jump to jump to condition not satisfied branch/else branch
-        Code.putJump(0); // jump to else branch
+        // so we have to jump to condNotSatisfiedBranch
+        Code.putJump(0);
         jmpCondFalseMap.put(condNestingLevel, Code.pc - 2);
         
-        // this is also dest address if some of previous CondTerms were true,
+        // this is also dest address if some of previous CondTerm was true,
         // so we have to fixup all condFacts that were true
         // this is permanent order because pc will be incremented after putJump(0),
         // and then fixup will set correct address, on instruction right after putJump
@@ -328,13 +323,10 @@ public class CodeGenerator extends VisitorAdaptor {
             Code.fixup(takeCondFactMap.get(condNestingLevel).pop());
         }
     }
-
     @Override
     public void visit(ElseBranch_e eb) {
-        // else branch doesn't exist, so this is the address of then branch for condition not satisfied jump
         Code.fixup(jmpCondFalseMap.get(condNestingLevel));
     }
-
     @Override
     public void visit(Else e) {
         // if else branch exists, we have to jump if we've taken then branch
@@ -345,7 +337,7 @@ public class CodeGenerator extends VisitorAdaptor {
     }
     @Override
     public void visit(ElseBranch_else eb_else) {
-        // fixup jmp instruction that jumps over else branch
+        // fixup instruction that jump over else branch
         Code.fixup(jmpCondTrueMap.get(condNestingLevel));
     }
 
@@ -357,6 +349,8 @@ public class CodeGenerator extends VisitorAdaptor {
 
     /* for loop */
 
+//    private HashMap<Integer, Integer> forCondStartAddrMap = new HashMap<>();
+//    private HashMap<Integer, Integer> forDS2StartAddrMap = new HashMap<>();
     private Stack<Integer> forCondStartAddrStack = new Stack<>();
     private Stack<Integer> forDS2StartAddrStack = new Stack<>();
     private Stack<Integer> continueTargetStack = new Stack<>();
@@ -374,11 +368,13 @@ public class CodeGenerator extends VisitorAdaptor {
     @Override
     public void visit(ForFirstPart_ds ffp_ds) {
         // after DS1 is generated, Code.pc is the beginning of condition code
-        forCondStartAddrStack.push(Code.pc);
+//        forCondStartAddrMap.put(condNestingLevel, Code.pc);
+    	forCondStartAddrStack.push(Code.pc);
     }
     @Override
     public void visit(ForFirstPart_e ffp_e) {
         // no DS1, but Code.pc is still the beginning of condition code
+//        forCondStartAddrMap.put(condNestingLevel, Code.pc);
         forCondStartAddrStack.push(Code.pc);
     }
 
@@ -388,6 +384,7 @@ public class CodeGenerator extends VisitorAdaptor {
         Code.putJump(0);
         jmpCondTrueMap.put(condNestingLevel, Code.pc - 2);
         // pc is now ds2Start, remember it to jump back after statement block
+//        forDS2StartAddrMap.put(condNestingLevel, Code.pc);
         forDS2StartAddrStack.push(Code.pc);
         continueTargetStack.push(Code.pc);
     }
@@ -401,6 +398,7 @@ public class CodeGenerator extends VisitorAdaptor {
         Code.putJump(0);
         jmpCondTrueMap.put(condNestingLevel, Code.pc - 2);
         // pc is now ds2Start
+//        forDS2StartAddrMap.put(condNestingLevel, Code.pc);
         forDS2StartAddrStack.push(Code.pc);
         continueTargetStack.push(Code.pc);
     }
@@ -408,18 +406,21 @@ public class CodeGenerator extends VisitorAdaptor {
     @Override
     public void visit(ForThirdPart_ds ftp_ds) {
         // jump back to condition start (known address)
-        Code.putJump(forCondStartAddrStack.peek());
+//        Code.putJump(forCondStartAddrMap.get(condNestingLevel));
+    	Code.putJump(forCondStartAddrStack.peek());
         // pc is now statementStart — patch the jump from ForSecondPart 
         // when condition was satisfied to jump here
         Code.fixup(jmpCondTrueMap.get(condNestingLevel));
     }
     @Override
     public void visit(ForThirdPart_e ftp_e) {
-        // no DS2 code exists — redirect ds2Start and continueTarget to condStart
-        // so Statement_for and continue jump directly to condition (no double-jump to ds2 and then to cond)
-        int condStart = forCondStartAddrStack.peek();
-        forDS2StartAddrStack.pop();
-        forDS2StartAddrStack.push(condStart);
+    	// no DS2 code exists — redirect ds2Start and continueTarget to condStart
+        // so Statement_for and continue jump directly to condition (no double-jump)
+//        int condStart = forCondStartAddrMap.get(condNestingLevel);
+//        forDS2StartAddrMap.put(condNestingLevel, condStart);
+    	int condStart = forCondStartAddrStack.peek();
+    	forDS2StartAddrStack.pop();
+    	forDS2StartAddrStack.push(condStart);
         continueTargetStack.pop();
         continueTargetStack.push(condStart);
         // pc is now statementStart — patch the jump from ForSecondPart
@@ -429,8 +430,9 @@ public class CodeGenerator extends VisitorAdaptor {
     @Override
     public void visit(Statement_for s_for) {
         // always jump back to DS2
-        Code.putJump(forDS2StartAddrStack.peek());
-        // pc is now at the end of for, so jmp from false condition should land here
+//        Code.putJump(forDS2StartAddrMap.get(condNestingLevel));
+    	Code.putJump(forDS2StartAddrStack.peek());
+        // pc is now at the end of for, so condition that was false should jump here
         if(jmpCondFalseMap.containsKey(condNestingLevel)) {
             Code.fixup(jmpCondFalseMap.get(condNestingLevel));
             jmpCondFalseMap.remove(condNestingLevel);
@@ -440,12 +442,13 @@ public class CodeGenerator extends VisitorAdaptor {
         while(!breaks.isEmpty()) {
             Code.fixup(breaks.pop());
         }
-
         continueTargetStack.pop();
         switchDepthInLoop.pop();
         // cleanup
         skipCondFactMap.remove(condNestingLevel);
         takeCondFactMap.remove(condNestingLevel);
+//        forCondStartAddrMap.remove(condNestingLevel);
+//        forDS2StartAddrMap.remove(condNestingLevel);
         forCondStartAddrStack.pop();
         forDS2StartAddrStack.pop();
         condNestingLevel--;
@@ -454,11 +457,10 @@ public class CodeGenerator extends VisitorAdaptor {
     /* continue */
     @Override
     public void visit(Statement_continue s_cont) {
-        // pop switch expression values if continue is inside switch(es) inside for
-        int depth = switchDepthInLoop.peek();
-        for(int i = 0; i < depth; i++) {
-            Code.put(Code.pop);
-        }
+    	int depth = switchDepthInLoop.peek();
+    	for(int i = 0; i < depth; ++i) {
+    		Code.put(Code.pop);
+    	}
         // jump to DS2 start (update step) — use stack, not condNestingLevel
         Code.putJump(continueTargetStack.peek());
     }
@@ -479,12 +481,10 @@ public class CodeGenerator extends VisitorAdaptor {
     @Override
     public void visit(Switch sw) {
         condNestingLevel++;
-        // breaks will have effect on switch, not for outer loops
+        // breaks will have effect on switch, not for loops (if they exist around the switch)
         breakJmpStack.push(new Stack<>());
-        // track switch depth for continue inside switch inside for loops, in order to
-        // pop expression values from stack if continue appears inside switch
-        if(!switchDepthInLoop.isEmpty()) {
-            switchDepthInLoop.push(switchDepthInLoop.pop() + 1);
+        if(!switchDepthInLoop.empty()) {
+        	switchDepthInLoop.push(switchDepthInLoop.pop() + 1);
         }
     }
 
@@ -496,11 +496,8 @@ public class CodeGenerator extends VisitorAdaptor {
             caseComparisonFailedAddr = -1;
         }
 
-        // duplicates switch expression on stack
         Code.put(Code.dup);
-        // load case constant onto stack and compare with switch expression
         Code.loadConst(c.getN1());
-        // jump if they are not equal => false jump if equal
         Code.putFalseJump(Code.eq, 0);
         caseComparisonFailedAddr = Code.pc - 2;
 
@@ -535,8 +532,8 @@ public class CodeGenerator extends VisitorAdaptor {
         // cleanup
         // remove expression from top of the stack
         Code.put(Code.pop);
-        if(!switchDepthInLoop.isEmpty()) {
-            switchDepthInLoop.push(switchDepthInLoop.pop() - 1);
+        if(!switchDepthInLoop.empty()) {
+        	switchDepthInLoop.push(switchDepthInLoop.pop() - 1);
         }
         condNestingLevel--;
     }

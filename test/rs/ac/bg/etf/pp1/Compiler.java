@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.BufferedReader;
+import java.io.FileOutputStream;
 
 import org.apache.log4j.Logger;
 import org.apache.log4j.xml.DOMConfigurator;
@@ -16,21 +17,23 @@ import rs.etf.pp1.symboltable.*;
 import rs.etf.pp1.symboltable.concepts.Obj;
 import rs.etf.pp1.symboltable.concepts.Struct;
 
+import rs.etf.pp1.mj.runtime.*;
+
 public class Compiler {
-    // static {
-    //     DOMConfigurator.configure(Log4JUtils.instance().findLoggerConfigFile());
-    //     Log4JUtils.instance().prepareLogFile(Logger.getRootLogger());
-    // }
+     static {
+         DOMConfigurator.configure(Log4JUtils.instance().findLoggerConfigFile());
+         Log4JUtils.instance().prepareLogFile(Logger.getRootLogger());
+     }
 
     public static void main(String[] args) throws Exception {
         
-        // Logger log = Logger.getLogger(Compiler.class);
+         Logger log = Logger.getLogger(Compiler.class);
 
         Reader br = null;
 
         try {
-            File sourceCode = new File("/home/adios/Documents/etf/pp1/projekat/projekat/test/program.mj");
-            // log.info("Compiling source file: " + sourceCode.getAbsolutePath());
+            File sourceCode = new File(args[0]);
+            log.info("Compiling source file: " + sourceCode.getAbsolutePath());
 
             br = new BufferedReader(new FileReader(sourceCode));
             Yylex lexer = new Yylex(br);
@@ -40,20 +43,15 @@ public class Compiler {
 
             Program prog = (Program)(s.value);
 
-            System.out.println(prog.toString(""));
-            System.out.println("============================================");
-
-            // log.info(prog.toString(""));
-            // log.info("============================================");
+            log.info(prog.toString(""));
+            log.info("============================================");
 
             if(!parser.errorDetected) {
-                System.out.println("Parsing completed successfully!");
-                // log.info("Parsing completed successfully!");
+            	log.info("Parsing completed successfully!");
 
             } else {
-                System.err.println("Parsing failed!");
-                // log.error("Parsing failed!");
-                // return;
+                log.error("Parsing failed!");
+                return;
             }
 
             /* symbol table initialization */
@@ -70,15 +68,32 @@ public class Compiler {
             prog.traverseBottomUp(semanticAnalyzer);
 
             if(semanticAnalyzer.isErrorDetected()) {
-                System.err.println("Semantic analysis failed due to errors.");
-                // log.error("Semantic analysis failed due to errors.");
+                log.error("Semantic analysis failed due to errors.");
+                return;
             } else {
-                System.out.println("Semantic analysis completed successfully!");
-                // log.info("Semantic analysis completed successfully!");
+                log.info("Semantic analysis completed successfully!");
             }
 
             /* symbol table */
             Tab.dump();
+
+
+            /* code generation */
+
+//            File objFile = new File("/home/adios/eclipse-workspace/MJCompiler/test/program.obj");
+            File objFile = new File(args[1]);
+            if(objFile.exists()) {
+                objFile.delete();
+            }
+
+            CodeGenerator codeGenerator = new CodeGenerator();
+            prog.traverseBottomUp(codeGenerator);
+            Code.dataSize = semanticAnalyzer.nVars;
+            Code.mainPc = codeGenerator.getMainPc();
+            Code.write(new FileOutputStream(objFile));
+            
+            log.info("Code generation completed successfully! Object file created at: " + objFile.getAbsolutePath());
+
         }
         finally {
             if (br != null) {
